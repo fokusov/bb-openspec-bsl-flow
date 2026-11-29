@@ -467,6 +467,8 @@ test("package only uses the public SDK", async () => {
     allow: [
       /^react(?:-dom)?$/,
       /^@radix-ui\/react-(?:slot|dialog|tooltip)$/,
+      /^@dagrejs\/dagre$/,
+      /^@xyflow\/react(?:\/dist\/style\.css)?$/,
       /^@\/components\/ui\/(?:button|input|icon|dialog|tooltip)$/,
       /^(?:class-variance-authority|clsx|tailwind-merge)$/,
       /^yaml$/,

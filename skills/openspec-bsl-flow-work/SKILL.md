@@ -52,6 +52,25 @@ from the launch context. For an attached store thread, resolve it with
 OpenSpec workflow commands. Never create a local duplicate of a store change.
 References supplied by OpenSpec workflows are read-only upstream context.
 
+For a store-backed execution, keep the BSL Flow evidence and verification
+report in the execution worktree under
+`.bsl-flow/openspec-stores/<store-id>/changes/<change-id>/`. Keep the same
+`evidence/T-NNN.json`, optional `state.json`, and `verification.md` names as
+local changes. Preserve the original result when recording an attempt.
+Store-level copies do not provide a worktree-specific verdict.
+
+Use an explicit overall decision in the verification report, for example
+`## Verdict` followed by `` `PASS_WITH_LIMITATIONS` — outcome and limitations ``.
+To let OpenSpec check worktree freshness, record the optional
+``Verified revision: `<full Git SHA>`.`` on the next substantive line. Use
+the revision actually verified and record test selection, target, and
+limitations. The existing opening summary
+``**PASS.** Revision `<full Git SHA>`.`` is also supported. If a report has
+no verified revision, OpenSpec displays the recorded decision with a note
+about the missing revision. For S tasks, OpenSpec can display the decision
+when the report is present at the linked change's verification path.
+The node status `done` means its evidence is recorded.
+
 RPC target inputs accept `storeId`: a string selects that registered store,
 null explicitly selects the environment's local OpenSpec, and omission uses
 OpenSpec's automatic root resolution. `planningSources` lists registered stores

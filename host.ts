@@ -2,7 +2,9 @@ import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
 import { hostContract, hostSignals } from "./src/host-contract";
 import { WatchPool } from "./src/watch-pool";
 import { SourceResolver } from "./src/source-resolver";
-import { readManagedTaskStatus } from "./src/managed-task";
+import { readManagedTaskStatus, resolveManagedArtifact } from "./src/managed-task";
+import { readExecutionPlan } from "./src/execution-plan";
+import { readExecutionObservations, resolveExecutionArtifact } from "./src/execution-observations";
 
 const pool = new WatchPool();
 const resolver = new SourceResolver();
@@ -30,6 +32,27 @@ export default experimental_defineHostEntry({
     snapshot: async (input) => pool.snapshot(await indexSource(input)),
     change: async (input) =>
       pool.change(await indexSource(input), input.changeId),
+    executionPlan: async (input) => {
+      const source = await indexSource(input);
+      const { change } = await pool.change(source, input.changeId);
+      return change.bslFlow ? readExecutionPlan(source.workspacePath, source.executionPath, input.changeId) : null;
+    },
+    executionObservations: async (input) => {
+      const source = await indexSource(input);
+      const { change } = await pool.change(source, input.changeId);
+      return change.bslFlow
+        ? readExecutionObservations(source.workspacePath, source.executionPath, input.changeId, input.runtimeStoreId)
+        : null;
+    },
+    executionArtifact: async (input) => {
+      const source = await indexSource(input);
+      const { change } = await pool.change(source, input.changeId);
+      if (!change.bslFlow || change.bslFlow.enabled === false) return null;
+      const { artifact } = input;
+      if (artifact.kind === "managedResult")
+        return resolveManagedArtifact(source.executionPath, artifact.taskId, artifact.attemptId, artifact.sha256);
+      return resolveExecutionArtifact(source.workspacePath, source.executionPath, input.changeId, input.runtimeStoreId, artifact);
+    },
     managedTaskStatus: ({ workspacePath, taskId }) =>
       readManagedTaskStatus(workspacePath, taskId),
     watch: async (input, context) => {

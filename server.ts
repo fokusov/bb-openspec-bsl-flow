@@ -12,6 +12,7 @@ import { createHostClient, registerLiveUpdates } from "./src/live-updates";
 import { liveTags } from "./src/live-tags";
 import { storeIdSchema } from "./src/planning-source";
 import { compareChanges } from "./src/change-order";
+import { executionAssignments } from "./src/execution-assignments";
 
 const bindingSchema = z.object({
   environmentId: z.string(),
@@ -22,6 +23,7 @@ const bindingSchema = z.object({
 export default function plugin(bb: BbPluginApi) {
   const sdk = bb.sdk;
   const host = createHostClient(bb);
+  const assignments = executionAssignments(sdk);
   bb.settings.define({
     language: {
       type: "select",
@@ -45,6 +47,13 @@ export default function plugin(bb: BbPluginApi) {
       { hostId: source.hostId },
     );
     return { source, selected };
+  }
+
+  async function assignmentContext(input: { environmentId: string; changeId: string; storeId?: string | null; parentThreadId: string }) {
+    changeRelative(input.changeId);
+    const target = await planning(input.environmentId, input.storeId);
+    const context = await assignments.context(target.source, input.changeId, target.selected.storeId, input.parentThreadId);
+    return { ...target, context };
   }
 
   async function target(
@@ -250,7 +259,7 @@ export default function plugin(bb: BbPluginApi) {
       ]);
       const managedThreads = await Promise.all(
         threads.map(async (thread) => {
-          if (!thread.managedTaskId) return thread;
+          if (!thread.managedTaskId || bslFlow?.enabled === false) return thread;
           try {
             const managedTaskStatus = await host.call(
               "managedTaskStatus",
@@ -268,6 +277,48 @@ export default function plugin(bb: BbPluginApi) {
         }),
       );
       return { groups, threads: managedThreads, ...(report ? { projectTestReport: report } : {}) };
+    },
+    executionPlan: async ({ environmentId, changeId, storeId }) => {
+      changeRelative(changeId);
+      const { source, selected } = await planning(environmentId, storeId);
+      return host.call("executionPlan", {
+        workspacePath: selected.rootPath, executionPath: source.path, storeId: null, changeId,
+      }, { hostId: source.hostId });
+    },
+    executionObservations: async ({ environmentId, changeId, storeId }) => {
+      changeRelative(changeId);
+      const { source, selected } = await planning(environmentId, storeId);
+      return host.call("executionObservations", {
+        workspacePath: selected.rootPath, executionPath: source.path, storeId: null, changeId,
+        runtimeStoreId: selected.storeId,
+      }, { hostId: source.hostId });
+    },
+    executionArtifact: async ({ environmentId, changeId, storeId, artifact }) => {
+      changeRelative(changeId);
+      const { source, selected } = await planning(environmentId, storeId);
+      if (artifact.kind === "managedResult" &&
+          !(await linkedThreads(environmentId, changeId, selected.storeId))
+            .some(({ managedTaskId }) => managedTaskId?.toLowerCase() === artifact.taskId.toLowerCase())) return null;
+      return host.call("executionArtifact", {
+        workspacePath: selected.rootPath, executionPath: source.path, storeId: null, changeId,
+        runtimeStoreId: selected.storeId, artifact,
+      }, { hostId: source.hostId });
+    },
+    executionWorkers: async (input) => assignments.list((await assignmentContext(input)).context),
+    executionWorkerTurns: async (input) => {
+      const { context } = await assignmentContext(input);
+      return [...(await assignments.turns(await assignments.child(context, input.workerThreadId))).values()];
+    },
+    assignExecution: async (input) => {
+      if (input.changeId.startsWith("archive/")) throw pluginError("error.archivedReadOnly");
+      const { context, source, selected } = await assignmentContext(input);
+      const plan = await host.call("executionPlan", {
+        workspacePath: selected.rootPath, executionPath: source.path, storeId: null, changeId: input.changeId,
+      }, { hostId: source.hostId });
+      if (plan?.status !== "ready" || !plan.tasks.some(({ id }) => id === input.nodeId)) throw pluginError("error.workerNode");
+      const result = await assignments.assign(context, input);
+      bb.rpc.experimental_invalidate([liveTags.workers(input.parentThreadId)]);
+      return result;
     },
     document: async ({
       environmentId,

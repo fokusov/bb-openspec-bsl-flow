@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const bslFlowSchema = z.object({
+  enabled: z.literal(false).optional(),
   complexity: z.enum(["S", "M", "L"]).nullable(),
   spec: z.boolean(),
   review: z.enum([

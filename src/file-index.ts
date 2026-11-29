@@ -17,7 +17,7 @@ import {
 } from "./model";
 import { LIMITS } from "./limits";
 import { errorMessage } from "./reader-error";
-import { readBslFlow, readSmallTaskRoute, readWorkflowSchema } from "./bsl-flow";
+import { executionEnabled, readBslFlow, readSmallTaskRoute, readWorkflowSchema } from "./bsl-flow";
 import type { BslFlow } from "./bsl-flow-model";
 
 export type FileChange = { path: string; type: "create" | "delete" | "update" };
@@ -148,6 +148,7 @@ export class OpenSpecIndex {
       ? nextFiles.has("config.yaml") ? await readWorkflowSchema(this.root, "config.yaml") : undefined
       : this.projectSchema;
     let route: ReturnType<typeof readSmallTaskRoute> | undefined;
+    let enabled: ReturnType<typeof executionEnabled> | undefined;
     for (let offset = 0; offset < ids.length; offset += 8) {
       await Promise.all(
         ids.slice(offset, offset + 8).map(async (id) => {
@@ -163,9 +164,10 @@ export class OpenSpecIndex {
             flow = (schema === undefined ? projectSchema : schema) === "bsl-flow"
               ? await readBslFlow(this.root, prefix, nextFiles, await (route ??= readSmallTaskRoute(this.executionPath)))
               : null;
+            if (flow && !(await (enabled ??= executionEnabled(this.executionPath)))) flow = { ...flow, enabled: false };
           }
           nextFlows.set(id, flow);
-          if (flow) return;
+          if (flow && flow.enabled !== false) return;
           const file = `${prefix}/tasks.md`;
           if (!nextFiles.has(file)) return;
           const changed =

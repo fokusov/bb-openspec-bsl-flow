@@ -149,6 +149,8 @@ export function registerLiveUpdates(bb: BbPluginApi, host: Host) {
         tags.add(liveTags.document(payload.environmentId, file));
         const changeId = changeForPath(file);
         if (changeId) tags.add(liveTags.changes(payload.environmentId));
+        if (changeId && /\/(?:execution\.yaml|verification\.md|state\.json|evidence\/T-\d{3}\.json)$/.test(file))
+          tags.add(liveTags.executionObservations(payload.environmentId, changeId));
         if (changeId && ["tasks.md", ".openspec.yaml"].some((name) => file === `changes/${changeId}/${name}`)) {
           tags.add(liveTags.detail(payload.environmentId, changeId));
         }

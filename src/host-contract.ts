@@ -5,6 +5,7 @@ import {
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { changeSchema, groupSchema } from "./model";
+import { executionArtifactSchema, executionObservationsSchema, executionPlanSchema } from "./execution-plan-model";
 import {
   managedTaskEnvelopeSchema,
   managedTaskIdSchema,
@@ -13,6 +14,7 @@ import {
   sourceSelectionSchema,
   planningSourceSchema,
   planningCatalogSchema,
+  storeIdSchema,
 } from "./planning-source";
 
 const sourceSchema = sourceSelectionSchema.extend({
@@ -33,6 +35,15 @@ export const hostContract = defineRpcContract({
   change: {
     input: indexSourceSchema.extend({ changeId: z.string() }),
     output: z.object({ change: changeSchema, groups: z.array(groupSchema) }),
+  },
+  executionPlan: { input: indexSourceSchema.extend({ changeId: z.string() }), output: executionPlanSchema },
+  executionObservations: {
+    input: indexSourceSchema.extend({ changeId: z.string(), runtimeStoreId: storeIdSchema.nullable() }),
+    output: executionObservationsSchema,
+  },
+  executionArtifact: {
+    input: indexSourceSchema.extend({ changeId: z.string(), runtimeStoreId: storeIdSchema.nullable(), artifact: executionArtifactSchema }),
+    output: z.string().nullable(),
   },
   managedTaskStatus: {
     input: z.object({

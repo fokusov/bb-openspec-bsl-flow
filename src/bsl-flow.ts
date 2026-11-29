@@ -31,30 +31,50 @@ const finalSchema = z.object({
   }),
 });
 const configSchema = z.object({ schema: z.string().optional() });
+const workflowPolicy = z.object({ workflow: z.object({ enabled: z.boolean().optional() }).optional() });
 const sRouteSchema = z.object({
   review: z.object({
     routing: z.object({ s_default: z.enum(["optional", "required"]).optional() }).optional(),
   }).optional(),
 });
 
-export async function readScopedFile(root: string, relative: string) {
-  const [actualRoot, actualFile] = await Promise.all([
-    realpath(root),
-    realpath(path.join(root, relative)),
-  ]);
-  const inside = path.relative(actualRoot, actualFile);
+function requireInside(root: string, file: string) {
+  const inside = path.relative(root, file);
   if (inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside))
     throw pluginError("error.outsideWorkspace");
+}
+
+export async function readScopedArtifact(root: string, relative: string, workspaceRoot?: string) {
+  const [actualRoot, actualFile, workspace] = await Promise.all([
+    realpath(root),
+    realpath(path.join(root, relative)),
+    workspaceRoot && realpath(workspaceRoot),
+  ]);
+  if (workspace) requireInside(workspace, actualRoot);
+  requireInside(actualRoot, actualFile);
   const info = await stat(actualFile);
   if (!info.isFile() || info.size > LIMITS.fileBytes)
     throw pluginError("error.documentTooLarge");
   const bytes = await readFile(actualFile);
   if (bytes.length > LIMITS.fileBytes) throw pluginError("error.documentTooLarge");
-  return bytes;
+  return { bytes, absolutePath: actualFile };
+}
+
+export async function readScopedFile(root: string, relative: string, workspaceRoot?: string) {
+  return (await readScopedArtifact(root, relative, workspaceRoot)).bytes;
 }
 
 function yaml(bytes: Buffer): unknown {
   return parse(bytes.toString("utf8"), { maxAliasCount: 0 });
+}
+
+export async function executionEnabled(worktree: string) {
+  try {
+    const policy = workflowPolicy.safeParse(yaml(await readScopedFile(worktree, "bsl-flow.yaml")));
+    return !policy.success || policy.data.workflow?.enabled !== false;
+  } catch {
+    return true;
+  }
 }
 
 export async function readWorkflowSchema(root: string, file: string) {

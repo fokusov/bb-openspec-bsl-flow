@@ -1,6 +1,9 @@
 import { usePlanningContext, savePlanningContext } from "./src/planning-context";
 import { SpecificationsPanel } from "./src/specifications-panel";
 import { BslFlowProgress, BslFlowReviewStatus } from "./src/bsl-flow-progress";
+import { ExecutionPlanGraph } from "./src/execution-plan-graph";
+import type { ExecutionArtifact } from "./src/execution-plan-model";
+import { ManagedRouteGraph } from "./src/managed-route-graph";
 import {
   Children,
   useCallback,
@@ -178,7 +181,7 @@ function LaunchDialog({
     change.total ? ACTION.APPLY : ACTION.EXPLORE,
   );
   const [prompt, setPrompt] = useState(() =>
-    initialPrompt(action, change.id, planningSource.rootPath, !!change.bslFlow),
+    initialPrompt(action, change.id, planningSource.rootPath, !!change.bslFlow && change.bslFlow.enabled !== false),
   );
   const [execution, setExecution] =
     useState<ExperimentalProviderModelPickerValue | null>(null);
@@ -253,7 +256,7 @@ function LaunchDialog({
               onClick={() => {
                 setAction(value);
                 setPrompt(
-                  initialPrompt(value, change.id, planningSource.rootPath, !!change.bslFlow),
+                  initialPrompt(value, change.id, planningSource.rootPath, !!change.bslFlow && change.bslFlow.enabled !== false),
                 );
               }}
             >
@@ -523,21 +526,116 @@ function ThreadIndicator({ threads }: { threads: LinkedThread[] }) {
   );
 }
 
+function LinkedTaskRow({ thread, showRoute, showManaged, onOpen }: {
+  thread: LinkedThread; showRoute: boolean; showManaged: boolean; onOpen: (artifact: ExecutionArtifact) => void;
+}) {
+  const { t, number } = useI18n();
+  const navigate = useBbNavigate();
+  const history = thread.managedTaskStatus?.history;
+  const result = history?.result;
+  const taskId = thread.managedTaskStatus?.task_id;
+  return (
+    <div>
+      <button
+        className="osb-thread"
+        onClick={() => navigate.toThread(thread.id)}
+      >
+        <span className="osb-avatar">↗</span>
+        <span>
+          <strong>{thread.title || t("untitled")}</strong>
+          <small>
+            {thread.providerId} ·{" "}
+            {THREAD_STATUS[thread.status]
+              ? t(THREAD_STATUS[thread.status])
+              : thread.status}
+            {thread.archived ? t("archiveSuffix") : ""}
+          </small>
+          {showManaged && thread.managedTaskId &&
+            (thread.managedTaskStatus ? (
+              <>
+                <small>
+                  {t("managedTaskSummary", {
+                    id: thread.managedTaskId,
+                    status: t(`managedStatus.${thread.managedTaskStatus.status}`),
+                    stage:
+                      thread.managedTaskStatus.stage ??
+                      t("managedTaskNoStage"),
+                    nextAction: thread.managedTaskStatus.next_action,
+                  })}
+                </small>
+                {!!thread.managedTaskStatus.blockers.length && (
+                  <small>
+                    {t("managedTaskBlockers", {
+                      blockers:
+                        thread.managedTaskStatus.blockers.join(" · "),
+                    })}
+                  </small>
+                )}
+              </>
+            ) : (
+              <small className="osb-managed-task-error">
+                {t("managedTaskUnavailable", {
+                  reason:
+                    thread.managedTaskError ??
+                    t("managedTaskUnknownError"),
+                })}
+              </small>
+            ))}
+        </span>
+        <span className="osb-thread-arrow">↗</span>
+      </button>
+      {showManaged && showRoute && thread.managedTaskStatus && (
+        <ManagedRouteGraph key={thread.managedTaskStatus.task_id} task={thread.managedTaskStatus} onOpen={onOpen} />
+      )}
+      {showManaged && history === null && !thread.managedTaskStatus?.stage &&
+        <p className="osb-managed-history">{t("managedHistoryUnavailable")}</p>}
+      {showManaged && !!history?.attempts.length && (
+        <details className="osb-managed-history">
+          <summary>{t("managedHistory", { count: number(history.attempts.length) })}</summary>
+          <ul>
+            {history.attempts.map((attempt) => (
+              <li key={attempt.attempt_id}>
+                <span>{attempt.stage} · {attempt.outcome} · {t(attempt.fresh ? "managedEvidenceFresh" : "managedEvidenceUnconfirmed")}</span>
+                <code>{attempt.attempt_id}</code>
+                {taskId && result?.attemptId === attempt.attempt_id && (
+                  <Button
+                    variant="link"
+                    size="sm"
+                    onClick={() => onOpen({ kind: "managedResult", taskId, attemptId: result.attemptId, sha256: result.file.sha256 })}
+                  >
+                    {t("managedResultFile")}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 function ChangeDetail({
   rpc,
   source,
   planningSource,
   change,
+  threadId,
+  watchIssue,
   onRefresh,
 }: {
   rpc: Rpc;
   source: Workspace;
   planningSource: PlanningSource;
   change: Change;
-  onRefresh: () => void;
+  threadId?: string;
+  watchIssue?: string | null;
+  onRefresh: () => Promise<void>;
 }) {
   const { t, number, specCount, taskCount, locale } = useI18n();
   const navigate = useBbNavigate();
+  const flow = change.bslFlow?.enabled === false ? null : change.bslFlow;
+  const target = { environmentId: source.id, changeId: change.id, storeId: planningSource.storeId };
   const [view, setView] = useState<View>(VIEW.TASKS);
   const [documentPath, setDocumentPath] = useState<string>();
   const [dialog, setDialog] = useState<"launch" | "attach">();
@@ -565,11 +663,77 @@ function ChangeDetail({
       enabled: !!documentPath,
     }),
   );
+  const planQuery = useRpcQuery({
+    contract: rpcContract,
+    method: "executionPlan",
+    input: target,
+    enabled: !!flow,
+  });
+  const observationsQuery = useRpcQuery({
+    contract: rpcContract,
+    method: "executionObservations",
+    input: target,
+    enabled: !!flow,
+  });
+  const issue = watchIssue || planQuery.error?.message || observationsQuery.error?.message;
+  const [lastReadAt, setLastReadAt] = useState<number>();
+  const observedAt = observationsQuery.data?.observedAt;
+  useEffect(() => {
+    if (flow && !issue && !planQuery.isFetching && !observationsQuery.isFetching && observedAt !== undefined)
+      setLastReadAt(observedAt);
+  }, [!!flow, issue, planQuery.isFetching, observedAt, observationsQuery.isFetching]);
+  const observations = issue ? undefined : observationsQuery.data;
+  const refetchObservations = useRef(observationsQuery.refetch);
+  refetchObservations.current = observationsQuery.refetch;
+  const verification = observations?.verification;
+  const checkFreshness = !!flow && !!(
+    planningSource.storeId || (verification?.verdict && verification.state !== "revision-missing")
+  );
+  useEffect(() => {
+    if (!checkFreshness) return;
+    const check = () => {
+      if (document.visibilityState === "visible") void refetchObservations.current();
+    };
+    const timer = window.setInterval(check, 15_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [checkFreshness]);
   const counts = detail.data ? progress(detail.data.groups) : change;
   const documentKind = change.artifacts.find((artifact) =>
     artifact.paths.includes(documentPath ?? ""),
   );
-  const flow = change.bslFlow;
+  const managedStatus = flow && detail.data?.threads.find((thread) => thread.id === threadId)?.managedTaskStatus;
+  const openEvidence = (file: string) => navigate.experimental_openFilePreview({
+    target: { kind: "host", hostId: source.hostId, path: file },
+    location: null,
+  });
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const [previewError, setPreviewError] = useState<string>();
+  async function openExecutionArtifact(artifact: ExecutionArtifact) {
+    setPreviewError(undefined);
+    try {
+      const file = await rpc.call("executionArtifact", { ...target, artifact });
+      if (!mounted.current) return;
+      if (file) openEvidence(file);
+      else setPreviewError(t("error.artifactNotFound"));
+    } catch (cause) {
+      if (mounted.current) setPreviewError(errorMessage(cause));
+    }
+  }
+  async function refreshDetail() {
+    await onRefresh();
+    if (!mounted.current) return;
+    detail.refresh();
+    if (documentPath) documentQuery.refresh();
+    if (flow) await Promise.all([planQuery.refetch(), observationsQuery.refetch()]);
+  }
   const reportPath = detail.data?.projectTestReport;
   const state = change.archived
     ? t("archived")
@@ -592,7 +756,27 @@ function ChangeDetail({
           ? flow.complexity && <span className="osb-flow-chip">{flow.complexity}</span>
           : <ProgressRing done={counts.done} total={counts.total} />}
       </div>
-      {flow && <BslFlowProgress flow={flow} />}
+      {managedStatus && <ManagedRouteGraph key={managedStatus.task_id} task={managedStatus} onOpen={openExecutionArtifact} />}
+      {flow && <BslFlowProgress flow={flow} observations={observations} onOpen={openExecutionArtifact} />}
+      {flow && issue && (
+        <div className="osb-flow-health" role="status">
+          <p>{t("watchUnavailable")} {localizedError(issue, locale)}</p>
+          <p>{lastReadAt === undefined ? t("flow.noSnapshot") : t("flow.lastSnapshot", {
+            at: new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium" }).format(lastReadAt),
+          })}</p>
+          <button type="button" className="osb-evidence-link" onClick={() => void refreshDetail()}>{t("flow.refreshSnapshot")}</button>
+        </div>
+      )}
+      {previewError && <Message error>{previewError}</Message>}
+      {flow && planQuery.data?.status === "invalid" && (
+        <p role="status">{t(`flow.graph.${planQuery.data.reason}`)}</p>
+      )}
+      {flow && planQuery.data?.status === "ready" && (
+        <ExecutionPlanGraph key={JSON.stringify([source.id, planningSource.storeId, change.id, threadId])}
+          plan={planQuery.data} readOnly={change.archived}
+          observations={observations} onOpen={openExecutionArtifact}
+          scope={threadId ? { parentThreadId: threadId, environmentId: source.id, storeId: planningSource.storeId, changeId: change.id } : undefined} />
+      )}
       <div className="osb-actions">
         <Button
           className="osb-primary"
@@ -683,11 +867,7 @@ function ChangeDetail({
             size="icon"
             aria-label={t("refreshChange")}
             className="osb-refresh"
-            onClick={() => {
-              detail.refresh();
-              documentQuery.refresh();
-              onRefresh();
-            }}
+            onClick={() => void refreshDetail()}
           >
             <RefreshIcon />
           </Button>
@@ -704,7 +884,7 @@ function ChangeDetail({
       )}
       {documentPath ? (
         <section className="osb-document">
-          {documentKind?.kind === "specs" && !flow && (
+          {documentKind?.kind === "specs" && !change.bslFlow && (
             <select
               aria-label={t("specification")}
               value={documentPath}
@@ -810,55 +990,7 @@ function ChangeDetail({
             (flow || view === VIEW.THREADS) &&
             (detail.data.threads.length ? (
               detail.data.threads.map((thread) => (
-                <button
-                  key={thread.id}
-                  className="osb-thread"
-                  onClick={() => navigate.toThread(thread.id)}
-                >
-                  <span className="osb-avatar">↗</span>
-                  <span>
-                    <strong>{thread.title || t("untitled")}</strong>
-                    <small>
-                      {thread.providerId} ·{" "}
-                      {THREAD_STATUS[thread.status]
-                        ? t(THREAD_STATUS[thread.status])
-                        : thread.status}
-                      {thread.archived ? t("archiveSuffix") : ""}
-                    </small>
-                    {thread.managedTaskId &&
-                      (thread.managedTaskStatus ? (
-                        <>
-                          <small>
-                            {t("managedTaskSummary", {
-                              id: thread.managedTaskId,
-                              status: thread.managedTaskStatus.status,
-                              stage:
-                                thread.managedTaskStatus.stage ??
-                                t("managedTaskNoStage"),
-                              nextAction: thread.managedTaskStatus.next_action,
-                            })}
-                          </small>
-                          {!!thread.managedTaskStatus.blockers.length && (
-                            <small>
-                              {t("managedTaskBlockers", {
-                                blockers:
-                                  thread.managedTaskStatus.blockers.join(" · "),
-                              })}
-                            </small>
-                          )}
-                        </>
-                      ) : (
-                        <small className="osb-managed-task-error">
-                          {t("managedTaskUnavailable", {
-                            reason:
-                              thread.managedTaskError ??
-                              t("managedTaskUnknownError"),
-                          })}
-                        </small>
-                      ))}
-                  </span>
-                  <span className="osb-thread-arrow">↗</span>
-                </button>
+                <LinkedTaskRow key={thread.id} thread={thread} showRoute={thread.id !== threadId} showManaged={!!flow} onOpen={openExecutionArtifact} />
               ))
             ) : (
               <Message>{t("noLinkedThreads")}</Message>
@@ -1026,14 +1158,23 @@ function OpenSpecPage({
     input: { environmentId: source?.id ?? "", ...sourceSelection }, enabled: !!source && specifications,
   }));
   const sourceQuery = specifications ? specCatalog : changes;
-  const [refreshError, setRefreshError] = useState<string>();
+  const refreshScope = JSON.stringify([source?.id, selectedStoreId === undefined ? { auto: true } : selectedStoreId, threadId]);
+  const latestRefresh = useRef({ scope: refreshScope, request: 0 });
+  if (latestRefresh.current.scope !== refreshScope)
+    latestRefresh.current = { scope: refreshScope, request: latestRefresh.current.request + 1 };
+  const [refreshFailure, setRefreshFailure] = useState<{ scope: string; error: string }>();
+  const refreshError = refreshFailure?.scope === refreshScope ? refreshFailure.error : undefined;
   const refreshFiles = useCallback(() => {
-    if (!source) return;
-    setRefreshError(undefined);
-    void rpc
+    if (!source) return Promise.resolve();
+    const request = ++latestRefresh.current.request;
+    setRefreshFailure(undefined);
+    return rpc
       .call("refresh", { environmentId: source.id, ...sourceSelection })
-      .then(() => { changes.refresh(); specCatalog.refresh(); }, (cause) => setRefreshError(errorMessage(cause)));
-  }, [rpc, source?.id, selectedStoreId, changes.refresh]);
+      .then(() => { changes.refresh(); specCatalog.refresh(); }, (cause) => {
+        if (latestRefresh.current.scope === refreshScope && latestRefresh.current.request === request)
+          setRefreshFailure({ scope: refreshScope, error: errorMessage(cause) });
+      });
+  }, [rpc, source?.id, selectedStoreId, refreshScope, changes.refresh, specCatalog.refresh]);
   const preferredId =
     changeId ?? (routeChange || sources.data?.preferredChangeId);
   const effectiveArchived =
@@ -1314,7 +1455,7 @@ function OpenSpecPage({
                   >
                     <strong>{change.title}</strong>
                     <small>{change.id}</small>
-                    {change.bslFlow ? <BslFlowReviewStatus flow={change.bslFlow} /> : <div className="osb-change-foot">
+                    {change.bslFlow && change.bslFlow.enabled !== false ? <BslFlowReviewStatus flow={change.bslFlow} /> : <div className="osb-change-foot">
                       <span
                         className="osb-task-progress"
                         title={taskCount(change.total)}
@@ -1386,11 +1527,14 @@ function OpenSpecPage({
                     changes.data.source.storeId,
                     changes.data.source.rootPath,
                     selected.id,
+                    threadId,
                   ])}
                   rpc={rpc}
                   source={source}
                   planningSource={changes.data.source}
                   change={selected}
+                  threadId={threadId}
+                  watchIssue={changes.data.watchError ?? changes.error ?? refreshError}
                   onRefresh={refreshFiles}
                 />
               )}

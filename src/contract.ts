@@ -12,6 +12,8 @@ import {
 } from "./model";
 
 import { snapshotSchema } from "./host-contract";
+import { executionArtifactSchema, executionObservationsSchema, executionPlanSchema } from "./execution-plan-model";
+import { assignExecutionInput, executionAssignment, executionWorker, executionWorkerScope, workerTurn, workerTurnInput } from "./execution-assignment-model";
 import { liveTags } from "./live-tags";
 import {
   sourceSelectionSchema,
@@ -87,6 +89,34 @@ export const rpcContract = defineRpcContract({
       liveTags.document(input.environmentId, input.path),
     ],
   },
+  executionPlan: {
+    input: targetSchema,
+    output: executionPlanSchema,
+    tags: (input) => [
+      liveTags.environment(input.environmentId),
+      liveTags.document(input.environmentId, `changes/${input.changeId}/execution.yaml`),
+      liveTags.document(input.environmentId, `changes/${input.changeId}/verification.yaml`),
+    ],
+  },
+  executionObservations: {
+    input: targetSchema,
+    output: executionObservationsSchema,
+    tags: (input) => [
+      liveTags.environment(input.environmentId),
+      liveTags.executionObservations(input.environmentId, input.changeId),
+    ],
+  },
+  executionArtifact: {
+    input: targetSchema.extend({ artifact: executionArtifactSchema }),
+    output: z.string().nullable(),
+  },
+  executionWorkers: {
+    input: executionWorkerScope,
+    output: z.array(executionWorker),
+    tags: (input) => [liveTags.workers(input.parentThreadId), liveTags.binding(input.parentThreadId)],
+  },
+  executionWorkerTurns: { input: workerTurnInput, output: z.array(workerTurn) },
+  assignExecution: { input: assignExecutionInput, output: executionAssignment },
   launchDefaults: {
     input: z.object({ environmentId: z.string() }),
     output: executionSchema.nullable(),
