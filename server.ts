@@ -13,12 +13,18 @@ import { liveTags } from "./src/live-tags";
 import { storeIdSchema } from "./src/planning-source";
 import { compareChanges } from "./src/change-order";
 import { executionAssignments } from "./src/execution-assignments";
+import { linkedArchive } from "./src/archive-model";
 
 const bindingSchema = z.object({
   environmentId: z.string(),
   changeId: z.string(),
   storeId: storeIdSchema.nullable().default(null),
+  archiveLink: z.unknown().optional(),
 });
+
+function visibleChange(binding: z.infer<typeof bindingSchema>) {
+  return linkedArchive(binding, binding.archiveLink) ?? binding.changeId;
+}
 
 export default function plugin(bb: BbPluginApi) {
   const sdk = bb.sdk;
@@ -54,6 +60,12 @@ export default function plugin(bb: BbPluginApi) {
     const target = await planning(input.environmentId, input.storeId);
     const context = await assignments.context(target.source, input.changeId, target.selected.storeId, input.parentThreadId);
     return { ...target, context };
+  }
+
+  async function archiveTarget(input: { environmentId: string; storeId?: string | null; planningRoot: string }) {
+    const { source, selected } = await planning(input.environmentId, input.storeId);
+    if (selected.rootPath !== input.planningRoot) throw pluginError("error.archiveSourceChanged");
+    return { source, selected };
   }
 
   async function target(
@@ -120,7 +132,7 @@ export default function plugin(bb: BbPluginApi) {
             : null,
         changeId:
           binding.success && binding.data.environmentId === environmentId
-            ? binding.data.changeId
+            ? visibleChange(binding.data)
             : null,
       };
     });
@@ -158,7 +170,7 @@ export default function plugin(bb: BbPluginApi) {
           binding.success &&
           binding.data.environmentId === thread.environmentId
         ) {
-          preferredChangeId = binding.data.changeId;
+          preferredChangeId = visibleChange(binding.data);
           preferredStoreId = binding.data.storeId;
         }
       }
@@ -277,6 +289,29 @@ export default function plugin(bb: BbPluginApi) {
         }),
       );
       return { groups, threads: managedThreads, ...(report ? { projectTestReport: report } : {}) };
+    },
+    archivePreview: async (input) => {
+      const { source, selected } = await archiveTarget(input);
+      return host.call("archivePreview", { workspacePath: selected.rootPath, changeId: input.changeId }, { hostId: source.hostId });
+    },
+    archiveChange: async (input) => {
+      const { source, selected } = await archiveTarget(input);
+      const threads = await linkedThreads(source.id, input.changeId, selected.storeId);
+      const result = await host.call("archiveChange", {
+        workspacePath: selected.rootPath, changeId: input.changeId, pending: input.pending,
+      }, { hostId: source.hostId });
+      const links = await Promise.allSettled(threads.map(async ({ id }) => {
+        const binding = bindingSchema.safeParse(await sdk.threads.getPluginMetadata({ threadId: id }));
+        if (!binding.success || binding.data.environmentId !== source.id || binding.data.storeId !== selected.storeId ||
+            visibleChange(binding.data) !== input.changeId) return;
+        await sdk.threads.updatePluginMetadata({ threadId: id, set: { archiveLink: {
+          origin: input.changeId, changeId: result.changeId, environmentId: source.id, storeId: selected.storeId,
+        } } });
+      }));
+      const refreshed = await host.call("refresh", { workspacePath: source.path, storeId: selected.storeId }, { hostId: source.hostId })
+        .then(() => true, () => false);
+      bb.rpc.experimental_invalidate([liveTags.environment(source.id), ...threads.map(({ id }) => liveTags.binding(id))]);
+      return { ...result, linkFailures: links.filter(({ status }) => status === "rejected").length, refreshed };
     },
     executionPlan: async ({ environmentId, changeId, storeId }) => {
       changeRelative(changeId);
@@ -408,7 +443,7 @@ export default function plugin(bb: BbPluginApi) {
               }
             : {}),
         },
-        ...(!managedTaskId ? { remove: ["managedTask"] } : {}),
+        remove: managedTaskId ? ["archiveLink"] : ["archiveLink", "managedTask"],
       });
       bb.rpc.experimental_invalidate([
         liveTags.threads(environmentId),
@@ -425,7 +460,8 @@ export default function plugin(bb: BbPluginApi) {
     const binding = bindingSchema.safeParse(context.pluginMetadata);
     if (
       !binding.success ||
-      binding.data.environmentId !== context.environment.id
+      binding.data.environmentId !== context.environment.id ||
+      visibleChange(binding.data).startsWith("archive/")
     )
       return { tools: [], skills: [] };
     try {

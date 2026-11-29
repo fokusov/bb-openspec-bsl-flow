@@ -2,6 +2,11 @@
 
 These versions record local development; they do not imply public releases.
 
+## 0.9.0
+
+- Archive active changes from the Changes card. Review the planning root and incomplete task count before confirming. The OpenSpec CLI validates and synchronizes specification deltas.
+- Open the archived change automatically after success and retain links to threads bound in the selected environment and planning source.
+
 ## 0.6.2
 
 - Register the fork as `openspec-bsl-flow` under the name OpenSpec BSL Flow. The original `openspec` can be installed alongside it.

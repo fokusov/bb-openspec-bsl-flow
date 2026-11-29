@@ -45,6 +45,10 @@ function setup() {
       }
       if (method === "catalog")
         return { stores: [{ id: "team" }], warning: null };
+      if (method === "archiveChange") {
+        assert.deepEqual(input, { workspacePath: state.storeRoot, changeId: "example", pending: 1 });
+        return { changeId: "archive/2026-11-29-example", warnings: [] };
+      }
       if (method === "managedTaskStatus") {
         const request = input as { workspacePath: string; taskId: string };
         state.managedStatusRequests.push(request);
@@ -153,6 +157,37 @@ function setup() {
 }
 
 const target = { environmentId: "env-1", changeId: "example" };
+
+test("archive redirects only links for the confirmed planning source", async () => {
+  const { harness, state } = setup();
+  const storeLink = makeThreadResponse({ id: "store-link", environmentId: target.environmentId });
+  const localLink = makeThreadResponse({ id: "local-link", environmentId: target.environmentId });
+  const metadata = new Map<string, Record<string, unknown>>([
+    [storeLink.id, { ...target, storeId: "team" }], [localLink.id, { ...target, storeId: null }],
+  ]);
+  harness.sdk.stub("threads.list", async () => [storeLink, localLink]);
+  harness.sdk.stub("threads.experimental_listPluginMetadata", async () => ({
+    threads: [...metadata].map(([threadId, values]) => ({ threadId, metadata: values })),
+  }));
+  harness.sdk.stub("threads.getPluginMetadata", async ({ threadId }: { threadId: string }) => metadata.get(threadId));
+  harness.sdk.stub("threads.updatePluginMetadata", async ({ threadId, set }: { threadId: string; set: Record<string, unknown> }) => {
+    const updated = { ...metadata.get(threadId), ...set };
+    metadata.set(threadId, updated);
+    return updated;
+  });
+  try {
+    const input = { ...target, storeId: "team", planningRoot: state.storeRoot, pending: 1 };
+    await assert.rejects(harness.behavior.callRpc("archiveChange", { ...input, planningRoot: "/wrong" }), /differs from the selected planning checkout/);
+    const result = await harness.behavior.callRpc("archiveChange", input);
+    assert.deepEqual(result, { changeId: "archive/2026-11-29-example", warnings: [], linkFailures: 0, refreshed: true });
+    const links = rpcContract.threadChoices.output.parse(await harness.behavior.callRpc("threadChoices", { environmentId: target.environmentId }));
+    assert.equal(links.find(({ id }) => id === storeLink.id)?.changeId, "archive/2026-11-29-example");
+    assert.equal(links.find(({ id }) => id === localLink.id)?.changeId, target.changeId);
+    assert.equal(metadata.get(storeLink.id)?.changeId, target.changeId);
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
 
 test("reads active/archive progress and refreshes after agent changes", async () => {
   const { harness, documents } = setup();
@@ -300,7 +335,7 @@ test("attachment only writes metadata and rejects another environment", async ()
     const [metadataUpdate] = harness.inspection.sdk.callsTo(
       "threads.updatePluginMetadata",
     )[0] as [{ remove?: string[] }];
-    assert.deepEqual(metadataUpdate.remove, ["managedTask"]);
+    assert.deepEqual(metadataUpdate.remove, ["archiveLink", "managedTask"]);
     assert.equal(harness.inspection.sdk.callsTo("threads.send").length, 0);
     assert.equal(harness.inspection.sdk.callsTo("threads.spawn").length, 0);
   } finally {

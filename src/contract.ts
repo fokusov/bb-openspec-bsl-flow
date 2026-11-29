@@ -1,6 +1,7 @@
 import { specificationInputSchema, specificationCatalogSchema, specificationDocumentSchema } from "./specification-model";
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { archiveNameSchema, archivePreviewSchema, archiveResultSchema } from "./archive-model";
 import {
   actionSchema,
   changeSchema,
@@ -24,6 +25,7 @@ import {
 const environmentInput = sourceSelectionSchema.extend({
   environmentId: z.string(),
 });
+const archiveTarget = targetSchema.extend({ planningRoot: z.string().min(1), changeId: archiveNameSchema });
 
 export const rpcContract = defineRpcContract({
   sources: {
@@ -80,6 +82,11 @@ export const rpcContract = defineRpcContract({
       threads: z.array(threadSchema),
       projectTestReport: z.string().optional(),
     }),
+  },
+  archivePreview: { input: archiveTarget, output: archivePreviewSchema },
+  archiveChange: {
+    input: archiveTarget.extend(archivePreviewSchema.shape),
+    output: archiveResultSchema.extend({ linkFailures: z.number().int().nonnegative(), refreshed: z.boolean() }),
   },
   document: {
     input: targetSchema.extend({ path: z.string().max(1000) }),

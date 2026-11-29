@@ -365,6 +365,7 @@
 .osb-actions button {
   font-size: 11px;
 }
+.osb-archive-path { overflow-wrap: anywhere; color: var(--osb-muted); }
 .osb-primary {
   background: var(--osb-accent) !important;
   color: var(--primary-foreground) !important;

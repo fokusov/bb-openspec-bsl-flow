@@ -4,6 +4,7 @@ import {
   type ExperimentalHostSignals,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { archiveNameSchema, archivePreviewSchema, archiveResultSchema } from "./archive-model";
 import { changeSchema, groupSchema } from "./model";
 import { executionArtifactSchema, executionObservationsSchema, executionPlanSchema } from "./execution-plan-model";
 import {
@@ -21,6 +22,7 @@ const sourceSchema = sourceSelectionSchema.extend({
   workspacePath: z.string().min(1),
 });
 const indexSourceSchema = sourceSchema.extend({ executionPath: z.string().min(1).optional() });
+const archiveSourceSchema = z.object({ workspacePath: z.string().min(1), changeId: archiveNameSchema });
 export const snapshotSchema = z.object({
   changes: z.array(changeSchema),
   missing: z.boolean(),
@@ -36,6 +38,8 @@ export const hostContract = defineRpcContract({
     input: indexSourceSchema.extend({ changeId: z.string() }),
     output: z.object({ change: changeSchema, groups: z.array(groupSchema) }),
   },
+  archivePreview: { input: archiveSourceSchema, output: archivePreviewSchema },
+  archiveChange: { input: archiveSourceSchema.extend(archivePreviewSchema.shape), output: archiveResultSchema },
   executionPlan: { input: indexSourceSchema.extend({ changeId: z.string() }), output: executionPlanSchema },
   executionObservations: {
     input: indexSourceSchema.extend({ changeId: z.string(), runtimeStoreId: storeIdSchema.nullable() }),

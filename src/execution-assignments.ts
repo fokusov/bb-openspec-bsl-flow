@@ -4,6 +4,7 @@ import type { Workspace } from "./model";
 import { managedTaskBindingSchema, targetSchema } from "./model";
 import { pluginError } from "./plugin-error";
 import { executionAssignment, workerTurn, type AssignmentInput, type ExecutionAssignment, type WorkerTurn } from "./execution-assignment-model";
+import { linkedArchive } from "./archive-model";
 
 type Sdk = BbPluginApi["sdk"];
 type Thread = Awaited<ReturnType<Sdk["threads"]["get"]>>;
@@ -39,6 +40,9 @@ export function executionAssignments(sdk: Sdk) {
       throw pluginError("error.workerContext");
     const metadata = await sdk.threads.getPluginMetadata({ threadId: parentThreadId });
     const binding = targetSchema.safeParse(metadata);
+    if (binding.success && binding.data.environmentId === source.id && (binding.data.storeId ?? null) === storeId &&
+        linkedArchive(binding.data, metadataRecord(metadata).archiveLink) === changeId)
+      changeId = binding.data.changeId;
     const managed = managedTaskBindingSchema.safeParse(metadataRecord(metadata).managedTask);
     const managedTaskId = binding.success && managed.success && [binding.data, managed.data].every((record) => (
       record.environmentId === source.id && record.changeId === changeId && (record.storeId ?? null) === storeId

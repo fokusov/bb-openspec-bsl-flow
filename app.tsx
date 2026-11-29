@@ -59,9 +59,12 @@ import { I18nProvider, useI18n } from "./src/i18n-react";
 import { localizedError } from "./src/plugin-error";
 import type { MessageKey } from "./src/i18n";
 import { PLUGIN_ID } from "./src/identity";
+import type { archiveResultSchema } from "./src/archive-model";
+import type { z } from "zod";
 import "./style.css";
 
 type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
+type ArchiveReceipt = z.infer<typeof archiveResultSchema> & { linkFailures: number; refreshed: boolean };
 const VIEW = { TASKS: "tasks", THREADS: "threads" } as const;
 type View = (typeof VIEW)[keyof typeof VIEW];
 
@@ -616,6 +619,60 @@ function LinkedTaskRow({ thread, showRoute, showManaged, onOpen }: {
   );
 }
 
+function ArchiveDialog({ rpc, source, planningSource, change, onClose, onArchived }: {
+  rpc: Rpc;
+  source: Workspace;
+  planningSource: PlanningSource;
+  change: Change;
+  onClose: () => void;
+  onArchived: (result: ArchiveReceipt) => void;
+}) {
+  const { t, number, locale } = useI18n();
+  const { rootPath, storeId } = planningSource;
+  const target = { environmentId: source.id, changeId: change.id, storeId, planningRoot: rootPath };
+  const load = useCallback(() => rpc.call("archivePreview", {
+    environmentId: source.id, changeId: change.id, storeId, planningRoot: rootPath,
+  }), [rpc, source.id, change.id, storeId, rootPath]);
+  const preview = useQuery(load);
+  const running = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string>();
+  async function confirmArchive() {
+    if (running.current || !preview.data) return;
+    running.current = true;
+    setPending(true);
+    try {
+      onArchived(await rpc.call("archiveChange", { ...target, pending: preview.data.pending }));
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      running.current = false;
+      setPending(false);
+    }
+  }
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !running.current) onClose(); }}>
+      <DialogContent className="osb-dialog" lang={locale}>
+        <DialogHeader>
+          <DialogTitle>{t("archiveChange")}</DialogTitle>
+          <DialogDescription>{change.title} · {storeId ?? (source.name || t("projectCheckout"))}</DialogDescription>
+        </DialogHeader>
+        <code className="osb-archive-path">{rootPath}</code>
+        <p>{t("archiveEffect")}</p>
+        {!preview.data && !preview.error && <Message>{t("loading")}</Message>}
+        {!!preview.data?.pending && <Message>{t("archiveIncomplete", { count: number(preview.data.pending) })}</Message>}
+        {(error || preview.error) && <Message error>{error ?? preview.error}</Message>}
+        <DialogFooter>
+          <Button variant="outline" autoFocus disabled={pending} onClick={onClose}>{t("cancel")}</Button>
+          <Button variant="destructive" disabled={!preview.data || pending || !!error} onClick={() => void confirmArchive()}>
+            {t(pending ? "archivingChange" : "archiveChange")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function ChangeDetail({
   rpc,
   source,
@@ -625,6 +682,7 @@ function ChangeDetail({
   graphView,
   watchIssue,
   onRefresh,
+  onArchived,
 }: {
   rpc: Rpc;
   source: Workspace;
@@ -634,6 +692,7 @@ function ChangeDetail({
   graphView: boolean;
   watchIssue?: string | null;
   onRefresh: () => Promise<void>;
+  onArchived: (result: ArchiveReceipt) => void;
 }) {
   const { t, number, specCount, taskCount, locale } = useI18n();
   const navigate = useBbNavigate();
@@ -641,7 +700,7 @@ function ChangeDetail({
   const target = { environmentId: source.id, changeId: change.id, storeId: planningSource.storeId };
   const [view, setView] = useState<View>(VIEW.TASKS);
   const [documentPath, setDocumentPath] = useState<string>();
-  const [dialog, setDialog] = useState<"launch" | "attach">();
+  const [dialog, setDialog] = useState<"launch" | "attach" | "archive">();
   const detail = liveQueryView(
     useRpcQuery({
       contract: rpcContract,
@@ -820,6 +879,10 @@ function ChangeDetail({
           <Icon name="Plus" />
           {t("attachThread")}
         </Button>
+        {!change.archived && <Button variant="outline" size="sm" onClick={() => setDialog("archive")}>
+          <Icon name="Archive" />
+          {t("archiveChange")}
+        </Button>}
       </div>
       <div className="osb-artifacts">
         {change.artifacts.map((artifact) => (
@@ -1050,6 +1113,8 @@ function ChangeDetail({
           }}
         />
       )}
+      {dialog === "archive" && <ArchiveDialog rpc={rpc} source={source} planningSource={planningSource} change={change}
+        onClose={() => setDialog(undefined)} onArchived={(result) => { setDialog(undefined); onArchived(result); }} />}
     </main>
   );
 }
@@ -1091,6 +1156,7 @@ function OpenSpecPage({
   }, [planningContext, threadId]);
   const [archived, setArchived] = useState(false);
   const [graphView, setGraphView] = useState(false);
+  const [archiveNotice, setArchiveNotice] = useState<{ scope: string; receipt: ArchiveReceipt }>();
   const [query, setQuery] = useState("");
   const [editingSource, setEditingSource] = useState(false);
   const [compact, setCompact] = useState(() => {
@@ -1547,6 +1613,14 @@ function OpenSpecPage({
               {!changes.data && !changes.error && (
                 <Message>{t("loadingChanges")}</Message>
               )}
+              {archiveNotice?.scope === refreshScope && effectiveArchived && (
+                <Message>
+                  {t("archiveDone", { id: archiveNotice.receipt.changeId })}
+                  {!!archiveNotice.receipt.linkFailures && <p>{t("archiveLinkFailures", { count: number(archiveNotice.receipt.linkFailures) })}</p>}
+                  {!archiveNotice.receipt.refreshed && <p>{t("archiveRefreshNeeded")}</p>}
+                  {archiveNotice.receipt.warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+                </Message>
+              )}
               {selected && changes.data && (!compact || compactDetail) && (
                 <ChangeDetail
                   key={JSON.stringify([
@@ -1564,6 +1638,14 @@ function OpenSpecPage({
                   graphView={graphView}
                   watchIssue={changes.data.watchError ?? changes.error ?? refreshError}
                   onRefresh={refreshFiles}
+                  onArchived={(receipt) => {
+                    if (latestRefresh.current.scope !== refreshScope) return;
+                    setArchiveNotice({ scope: refreshScope, receipt });
+                    setArchived(true);
+                    setChangeId(receipt.changeId);
+                    setQuery("");
+                    setCompactDetail(true);
+                  }}
                 />
               )}
               {changes.data && !selected && (

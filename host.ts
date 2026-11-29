@@ -5,6 +5,7 @@ import { SourceResolver } from "./src/source-resolver";
 import { readManagedTaskStatus, resolveManagedArtifact } from "./src/managed-task";
 import { readExecutionPlan } from "./src/execution-plan";
 import { readExecutionObservations, resolveExecutionArtifact } from "./src/execution-observations";
+import { archiveChange, archivePreview } from "./src/archive-change";
 
 const pool = new WatchPool();
 const resolver = new SourceResolver();
@@ -32,6 +33,8 @@ export default experimental_defineHostEntry({
     snapshot: async (input) => pool.snapshot(await indexSource(input)),
     change: async (input) =>
       pool.change(await indexSource(input), input.changeId),
+    archivePreview: ({ workspacePath, changeId }) => archivePreview(workspacePath, changeId),
+    archiveChange: ({ workspacePath, changeId, pending }) => archiveChange(workspacePath, changeId, pending),
     executionPlan: async (input) => {
       const source = await indexSource(input);
       const { change } = await pool.change(source, input.changeId);

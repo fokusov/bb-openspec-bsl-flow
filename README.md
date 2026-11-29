@@ -25,6 +25,7 @@ A change linked to a Managed task can also show the controller's ordered route a
 - Changes with a working agent first, followed by recently modified artifacts.
 - Launch threads to explore, implement or verify a change, with an editable English prompt and bb's provider, model and permission controls. The new thread is linked automatically.
 - Link existing threads manually or through plugin RPC. Available in the navigation panel and inside a thread.
+- Archive an active change from its change card. The confirmation shows the planning root and unchecked tasks. Archiving uses the installed OpenSpec CLI with validation and standard spec synchronization.
 - Local OpenSpec directories and registered OpenSpec stores (beta).
 - Native file watching on the project machine, incremental task updates and reconnect recovery.
 - English and Russian UI, with automatic browser-language selection.
@@ -61,7 +62,7 @@ Open **OpenSpec BSL Flow · Changes** or **OpenSpec BSL Flow · Specs** in bb na
 Install the fork with its own plugin ID from Git:
 
 ```sh
-bb plugin install 'git:https://github.com/fokusov/bb-openspec-bsl-flow.git@v0.8.0'
+bb plugin install 'git:https://github.com/fokusov/bb-openspec-bsl-flow.git@v0.9.0'
 ```
 
 
