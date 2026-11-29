@@ -91,14 +91,23 @@ test("two indexes isolate BSL Flow changes and preserve standard OpenSpec task p
   const firstIndex = new OpenSpecIndex(first);
   const secondIndex = new OpenSpecIndex(second);
   await Promise.all([firstIndex.initialize(), secondIndex.initialize()]);
-  const firstFlow = firstIndex.change("same").change;
+  const { change: firstFlow, groups } = firstIndex.change("same");
   assert.equal(firstFlow.bslFlow?.review, "optional");
   assert.equal(firstFlow.total, 0);
+  assert.deepEqual(groups.flatMap((group) => group.tasks), [
+    { number: "", title: "A checkbox is not BSL Flow status", done: true },
+  ]);
   assert.deepEqual(firstFlow.artifacts.find((item) => item.kind === "specs")?.paths, ["changes/same/spec.md"]);
   assert.equal(secondIndex.change("same").change.bslFlow?.review, "required");
+  assert.deepEqual(secondIndex.change("same").groups, []);
   const normal = firstIndex.change("standard").change;
   assert.equal(normal.bslFlow, undefined);
   assert.equal(normal.done, 1);
+
+  await writeFile(path.join(first, prefix, "tasks.md"), "- [ ] A checkbox is not BSL Flow status\n");
+  await firstIndex.update([{ path: "changes/same/tasks.md", type: "update" }]);
+  assert.equal(firstIndex.change("same").groups[0]?.tasks[0]?.done, false);
+  assert.equal(firstIndex.change("same").change.bslFlow?.review, "optional");
 
   await writeFile(path.join(first, prefix, "spec.md"), spec("L", "high"));
   await firstIndex.update([{ path: "changes/same/spec.md", type: "update" }]);

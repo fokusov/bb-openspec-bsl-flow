@@ -79,18 +79,20 @@
 }
 .osb-nav {
   display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
   gap: 4px;
-  margin-bottom: 14px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--osb-line);
 }
 .osb-nav button {
-  flex: 1;
-  padding: 7px 5px;
+  padding: 7px 10px;
   border-radius: 6px;
   font-size: 11px;
   color: var(--osb-muted);
 }
 .osb-nav button[aria-pressed="true"] {
-  background: var(--card);
+  background: var(--osb-recess);
   color: var(--osb-accent);
 }
 .osb-sidebar input {
@@ -220,27 +222,68 @@
 }
 .osb-flow {
   margin: 0 0 14px;
+  container: osb-stages / inline-size;
 }
-.osb-flow h2 { font-size: 14px; font-weight: 600; margin: 0 0 8px; }
+.osb-flow h2,
+.osb-checklist-graph h2 { font-size: 14px; font-weight: 600; margin: 0 0 8px; }
 .osb-flow-health { color: var(--osb-muted); overflow-wrap: anywhere; }
 .osb-flow-health p { margin: 4px 0; }
-.osb-flow-stages {
+.osb-ordered-graph {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(115px, 100%), 1fr));
-  gap: 5px;
+  gap: 22px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.osb-flow-stages li {
+.osb-ordered-graph > li,
+.osb-checklist-artifacts > li {
+  position: relative;
   display: grid;
   align-content: start;
   gap: 4px;
-  padding: 8px;
+  padding: 8px 10px;
   border: 1px solid var(--osb-line);
   border-radius: 6px;
   background: var(--osb-recess);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
+.osb-ordered-graph > li + li::before {
+  content: "↓" / "";
+  position: absolute;
+  top: -23px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--osb-muted);
+  line-height: 22px;
+}
+@container osb-stages (min-width: 595px) {
+  .osb-flow-stages { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .osb-flow-stages > li + li::before {
+    content: "→" / "";
+    top: 50%;
+    left: -23px;
+    transform: translateY(-50%);
+    width: 22px;
+    text-align: center;
+  }
+}
+.osb-checklist-graph .osb-ordered-graph,
+.osb-checklist-artifacts { margin-top: 8px; }
+.osb-checklist-artifacts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  gap: 6px;
+  padding: 0;
+  list-style: none;
+}
+.osb-checklist-graph summary { cursor: pointer; }
+.osb-checklist-graph small { color: var(--osb-muted); }
+.osb-checklist-state { display: block; }
+.osb-checklist-items { padding-inline-start: 20px; margin: 6px 0 0; }
+.osb-checklist-items li + li { margin-top: 5px; }
+.osb-checklist-graph [data-state="completed"] > .osb-checklist-state,
+.osb-checklist-graph [data-state="completed"] > details > summary > small { color: var(--osb-accent); }
 .osb-flow-stages span,
 .osb-flow-note {
   color: var(--osb-muted);

@@ -24,7 +24,7 @@ export function BslFlowProgress({ flow, observations, onOpen }: {
   return (
     <section className="osb-flow" aria-label={t("flow.stages")}>
       <h2>{t("flow.workProgress")}</h2>
-      <ol className="osb-flow-stages">
+      <ol className="osb-flow-stages osb-ordered-graph">
         <li data-state={flow.spec ? "available" : "missing"}>
           <b>{t("flow.spec")}</b>
           <span>{t(flow.spec ? "flow.available" : "flow.missing")}</span>

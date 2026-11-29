@@ -167,7 +167,6 @@ export class OpenSpecIndex {
             if (flow && !(await (enabled ??= executionEnabled(this.executionPath)))) flow = { ...flow, enabled: false };
           }
           nextFlows.set(id, flow);
-          if (flow && flow.enabled !== false) return;
           const file = `${prefix}/tasks.md`;
           if (!nextFiles.has(file)) return;
           const changed =
@@ -221,8 +220,9 @@ export class OpenSpecIndex {
     this.projectSchema = projectSchema;
     const allFiles = [...nextFiles];
     this.summaries = ids.map((id) => {
-      const task = nextTasks.get(`${changeRelative(id)}/tasks.md`);
       const flow = nextFlows.get(id);
+      // The checklist is available in change details. BSL Flow owns its summary status.
+      const task = flow && flow.enabled !== false ? undefined : nextTasks.get(`${changeRelative(id)}/tasks.md`);
       return {
         id,
         title: changeTitle(id.split("/").at(-1)!),

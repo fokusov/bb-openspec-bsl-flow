@@ -10,7 +10,7 @@ This MIT-licensed fork of [khaale/bb-openspec](https://github.com/khaale/bb-open
 
 Starting with 0.6.2, the fork uses the `openspec-bsl-flow` plugin ID and can run alongside the original `openspec`. Earlier releases use `openspec`. See [migration](docs/MIGRATING-TO-BSL-FLOW.md) to carry over the language setting and active thread links.
 
-Open **OpenSpec BSL Flow · Changes** in navigation or beside a thread. Changes with the effective schema `bsl-flow` show the working copy, review gate and verification report. An `execution.yaml` plan adds a dependency graph and a node inspector with planned criteria, recorded evidence and explicitly linked worker attempts. Evidence belongs to the selected worktree. If the task evidence and `state.json` disagree, the graph and inspector hide the conflicting results until the files agree. Verification can be confirmed for the current worktree when the change-level report declares the checked revision.
+Open **OpenSpec BSL Flow · Changes** in navigation or beside a thread, select a change, then choose **Graph** beside **Active** and **Archive**. BSL Flow shows specification, review, implementation and verification as an ordered route. An `execution.yaml` plan adds a dependency graph and a node inspector with planned criteria, recorded evidence and explicitly linked worker attempts. For BSL Flow changes without `execution.yaml` and for ordinary OpenSpec changes, the graph uses the order and checkboxes from `tasks.md`. Evidence belongs to the selected worktree. If the task evidence and `state.json` disagree, the graph and inspector hide the conflicting results until the files agree. Verification can be confirmed for the current worktree when the change-level report declares the checked revision.
 
 A change linked to a Managed task can also show the controller's ordered route and recorded attempts. See [Managed task binding](docs/MANAGED-TASK-BINDING.md) for requirements and fallback behavior.
 
@@ -61,7 +61,7 @@ Open **OpenSpec BSL Flow · Changes** or **OpenSpec BSL Flow · Specs** in bb na
 Install the fork with its own plugin ID from Git:
 
 ```sh
-bb plugin install 'git:https://github.com/fokusov/bb-openspec-bsl-flow.git@v0.7.0'
+bb plugin install 'git:https://github.com/fokusov/bb-openspec-bsl-flow.git@v0.8.0'
 ```
 
 

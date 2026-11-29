@@ -4,6 +4,7 @@ import { BslFlowProgress, BslFlowReviewStatus } from "./src/bsl-flow-progress";
 import { ExecutionPlanGraph } from "./src/execution-plan-graph";
 import type { ExecutionArtifact } from "./src/execution-plan-model";
 import { ManagedRouteGraph } from "./src/managed-route-graph";
+import { ChecklistGraph } from "./src/checklist-graph";
 import {
   Children,
   useCallback,
@@ -621,6 +622,7 @@ function ChangeDetail({
   planningSource,
   change,
   threadId,
+  graphView,
   watchIssue,
   onRefresh,
 }: {
@@ -629,6 +631,7 @@ function ChangeDetail({
   planningSource: PlanningSource;
   change: Change;
   threadId?: string;
+  graphView: boolean;
   watchIssue?: string | null;
   onRefresh: () => Promise<void>;
 }) {
@@ -683,6 +686,7 @@ function ChangeDetail({
       setLastReadAt(observedAt);
   }, [!!flow, issue, planQuery.isFetching, observedAt, observationsQuery.isFetching]);
   const observations = issue ? undefined : observationsQuery.data;
+  const checklistFallback = planQuery.data?.status === "missing" && !!detail.data?.groups.length;
   const refetchObservations = useRef(observationsQuery.refetch);
   refetchObservations.current = observationsQuery.refetch;
   const verification = observations?.verification;
@@ -744,8 +748,7 @@ function ChangeDetail({
         : counts.done === counts.total
           ? t("tasksComplete")
           : `${number(counts.done)} / ${taskCount(counts.total)}`;
-  return (
-    <main className="osb-main">
+  const summary = <>
       <div className="osb-breadcrumb">changes / {change.id}</div>
       <div className="osb-hero">
         <div>
@@ -768,15 +771,36 @@ function ChangeDetail({
         </div>
       )}
       {previewError && <Message error>{previewError}</Message>}
-      {flow && planQuery.data?.status === "invalid" && (
-        <p role="status">{t(`flow.graph.${planQuery.data.reason}`)}</p>
-      )}
-      {flow && planQuery.data?.status === "ready" && (
-        <ExecutionPlanGraph key={JSON.stringify([source.id, planningSource.storeId, change.id, threadId])}
-          plan={planQuery.data} readOnly={change.archived}
-          observations={observations} onOpen={openExecutionArtifact}
-          scope={threadId ? { parentThreadId: threadId, environmentId: source.id, storeId: planningSource.storeId, changeId: change.id } : undefined} />
-      )}
+  </>;
+  if (graphView) {
+    return (
+      <main className="osb-main">
+        {summary}
+        {flow && planQuery.data?.status === "invalid" && (
+          <p role="status">{t(`flow.graph.${planQuery.data.reason}`)}</p>
+        )}
+        {flow && planQuery.data?.status === "missing" && detail.data && !checklistFallback && (
+          <p className="osb-flow-note">{t("flow.graph.noTaskPlan")}</p>
+        )}
+        {flow && planQuery.data?.status === "ready" && (
+          <ExecutionPlanGraph plan={planQuery.data} readOnly={change.archived}
+            observations={observations} onOpen={openExecutionArtifact}
+            scope={threadId ? { parentThreadId: threadId, environmentId: source.id, storeId: planningSource.storeId, changeId: change.id } : undefined} />
+        )}
+        {flow && detail.data?.threads.filter((thread) => thread.id !== threadId && thread.managedTaskId).map((thread) => (
+          <LinkedTaskRow key={thread.id} thread={thread} showRoute showManaged onOpen={openExecutionArtifact} />
+        ))}
+        {detail.error && <Message error>{detail.error}</Message>}
+        {detail.data && (!flow || checklistFallback) && (
+          <ChecklistGraph groups={detail.data.groups} artifacts={change.artifacts} />
+        )}
+        {!detail.data && !detail.error && <Message>{t("loading")}</Message>}
+      </main>
+    );
+  }
+  return (
+    <main className="osb-main">
+      {summary}
       <div className="osb-actions">
         <Button
           className="osb-primary"
@@ -1066,6 +1090,7 @@ function OpenSpecPage({
     setCompactDetail(false);
   }, [planningContext, threadId]);
   const [archived, setArchived] = useState(false);
+  const [graphView, setGraphView] = useState(false);
   const [query, setQuery] = useState("");
   const [editingSource, setEditingSource] = useState(false);
   const [compact, setCompact] = useState(() => {
@@ -1201,6 +1226,14 @@ function OpenSpecPage({
     changes.data?.changes.filter((change) => !change.archived).length ?? 0;
   const archiveCount =
     changes.data?.changes.filter((change) => change.archived).length ?? 0;
+  function showChanges(showArchive: boolean) {
+    setGraphView(false);
+    if (effectiveArchived !== showArchive) {
+      setArchived(showArchive);
+      setChangeId("");
+      setCompactDetail(false);
+    }
+  }
   const selectedProjectId =
     source?.projectId ??
     projectId ??
@@ -1404,31 +1437,25 @@ function OpenSpecPage({
           source={specCatalog.data?.source ?? { rootPath: source.path, storeId: selectedStoreId ?? null }}
           catalog={specCatalog.data} error={specCatalog.error} routeCapability={routeChange} navigateSelection={!threadId} onRefresh={refreshFiles}
         />}
-        {source && !specifications && (
+        {source && !specifications && (<>
+          <nav className="osb-nav" aria-label={t("changeViews")}>
+            <button type="button" aria-pressed={!graphView && !effectiveArchived} onClick={() => showChanges(false)}>
+              {t("active")} · {number(activeCount)}
+            </button>
+            <button type="button" aria-pressed={!graphView && effectiveArchived} onClick={() => showChanges(true)}>
+              {t("archive")} · {number(archiveCount)}
+            </button>
+            <button type="button" aria-pressed={graphView} onClick={() => {
+              setGraphView(true);
+              if (compact && selected) setCompactDetail(true);
+            }}>
+              {t("changeGraph")}
+            </button>
+          </nav>
           <div
             className={`osb-layout${compact ? " osb-compact" : ""}${compact && compactDetail ? " osb-compact-detail" : ""}`}
           >
             <aside className="osb-sidebar">
-              <div className="osb-nav">
-                <button
-                  aria-pressed={!effectiveArchived}
-                  onClick={() => {
-                    setArchived(false);
-                    setChangeId("");
-                  }}
-                >
-                  {t("active")} · {number(activeCount)}
-                </button>
-                <button
-                  aria-pressed={effectiveArchived}
-                  onClick={() => {
-                    setArchived(true);
-                    setChangeId("");
-                  }}
-                >
-                  {t("archive")} · {number(archiveCount)}
-                </button>
-              </div>
               <Input
                 aria-label={t("searchChanges")}
                 placeholder={t("findChange")}
@@ -1534,6 +1561,7 @@ function OpenSpecPage({
                   planningSource={changes.data.source}
                   change={selected}
                   threadId={threadId}
+                  graphView={graphView}
                   watchIssue={changes.data.watchError ?? changes.error ?? refreshError}
                   onRefresh={refreshFiles}
                 />
@@ -1547,7 +1575,7 @@ function OpenSpecPage({
               )}
             </div>
           </div>
-        )}
+        </>)}
       </div>
     </TooltipProvider>
   );
